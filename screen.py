@@ -1,4 +1,4 @@
-"""Redraws only the small commit screen in the picture: python3 screen.py counts.json banner.svg"""
+"""Redraws the small commit screen in the picture and sets the window's season: python3 screen.py counts.json banner.svg"""
 import json
 import re
 import sys
@@ -7,6 +7,14 @@ from datetime import datetime, timedelta, timezone
 COLOURS = ("#1b2f28", "#1f5a3a", "#2f8a52", "#46b873", "#8cf0ae")
 # The first box has to stand where draw() puts it, so a screen that was moved in the drawing stops the run.
 SCREEN = re.compile(r'<g id="commits">(?=<rect x="109" y="55" )(?:<rect x="\d{3}" y="\d{2}" width="3" height="3" fill="#[0-9a-f]{6}"/>){0,28}</g>')
+
+SEASONS = ("winter", "spring", "summer", "autumn")
+WINDOW = re.compile(r'(?<=<g id="window" class=")(?:winter|spring|summer|autumn)(?=">)')
+
+
+def season(today):
+    """Gives the season of the month: winter from December, spring from March, summer from June, autumn from September."""
+    return SEASONS[today.month % 12 // 3]
 
 
 def shown_days(today):
@@ -41,7 +49,7 @@ def draw(counts):
 
 
 def main():
-    """Puts the new screen in the picture and leaves every other character alone."""
+    """Puts the new screen and the season in the picture and leaves every other character alone."""
     source, picture = sys.argv[1:]
     with open(source, encoding="utf-8") as f:
         answer = json.load(f)
@@ -49,8 +57,11 @@ def main():
         old = f.read()
     if old.count('id="commits"') != 1 or len(SCREEN.findall(old)) != 1:
         sys.exit("The picture doesn't have exactly one commit screen in its place, so it stays as it is")
-    counts = read_counts(answer, shown_days(datetime.now(timezone.utc).date()))
-    new = SCREEN.sub(lambda _: draw(counts), old)
+    if old.count('id="window"') != 1 or len(WINDOW.findall(old)) != 1:
+        sys.exit("The picture doesn't have exactly one window with a season, so it stays as it is")
+    today = datetime.now(timezone.utc).date()
+    counts = read_counts(answer, shown_days(today))
+    new = WINDOW.sub(season(today), SCREEN.sub(lambda _: draw(counts), old))
     if new != old:
         with open(picture, "w", encoding="utf-8", newline="") as f:
             f.write(new)
