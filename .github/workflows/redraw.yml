@@ -1,0 +1,61 @@
+name: Redraw the small screen
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      save:
+        description: Save the new picture (off is a dry run)
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency: redraw
+
+jobs:
+  redraw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get this repo
+        run: git clone --quiet --depth 1 "https://github.com/$GITHUB_REPOSITORY" repo
+
+      - name: Ask GitHub for the counts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api graphql -f login="$GITHUB_REPOSITORY_OWNER" -f query='
+            query($login: String!) { user(login: $login) { contributionsCollection {
+              contributionCalendar { weeks { contributionDays { date contributionCount } } }
+            } } }' > "$RUNNER_TEMP/counts.json"
+
+      # This step has no token, and any other changed file stops the run.
+      - name: Redraw, without a token
+        id: draw
+        working-directory: repo
+        run: |
+          python3 -I -B screen.py "$RUNNER_TEMP/counts.json" banner.svg
+          changed=$(git status --porcelain)
+          if [ -z "$changed" ]; then echo "Nothing changed"; exit 0; fi
+          if [ "$changed" != " M banner.svg" ]; then echo "Another file changed, so nothing is saved"; exit 1; fi
+          echo "The picture changed"
+          echo "changed=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Save the picture and nothing else
+        if: steps.draw.outputs.changed == 'yes' && (github.event_name == 'schedule' || (inputs.save && github.ref_name == github.event.repository.default_branch))
+        working-directory: repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          old=$(git rev-parse HEAD:banner.svg)
+          base64 -w0 banner.svg > "$RUNNER_TEMP/banner.b64"
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/banner.svg" \
+            -f message="picture: the last four weeks" \
+            -f sha="$old" \
+            -F content=@"$RUNNER_TEMP/banner.b64" --jq '"Saved as " + .commit.sha'
